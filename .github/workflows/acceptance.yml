@@ -1,0 +1,96 @@
+name: Acceptance
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Acceptance tests need a live Tableau Cloud (or Server) instance.
+# Cloud job uses the Developer Program / CI site secrets.
+# Server job is optional and only runs when Server secrets are configured.
+
+jobs:
+  acceptance-cloud:
+    name: Acceptance (Tableau Cloud)
+    runs-on: ubuntu-latest
+    # Skip on forks / when secrets are not available so external PRs do not fail hard
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install dependencies
+        run: make setup
+
+      - name: Check Cloud secrets
+        id: secrets
+        env:
+          TABLEAU_SERVER_URL: ${{ secrets.TEST_TABLEAU_HOST }}
+          TABLEAU_PERSONAL_ACCESS_TOKEN_SECRET: ${{ secrets.TEST_TABLEAU_PERSONAL_ACCESS_TOKEN_SECRET }}
+        run: |
+          if [ -z "$TABLEAU_SERVER_URL" ] || [ -z "$TABLEAU_PERSONAL_ACCESS_TOKEN_SECRET" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Cloud acceptance secrets are not configured; skipping."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Acceptance tests (Cloud)
+        if: steps.secrets.outputs.skip != 'true'
+        run: make test-acceptance
+        env:
+          TF_ACC: "1"
+          TABLEAU_SERVER_URL: ${{ secrets.TEST_TABLEAU_HOST }}
+          TABLEAU_SITE_NAME: ${{ secrets.TEST_TABLEAU_SITE_NAME }}
+          TABLEAU_SERVER_VERSION: ${{ secrets.TEST_TABLEAU_SERVER_VERSION }}
+          TABLEAU_PERSONAL_ACCESS_TOKEN_NAME: ${{ secrets.TEST_TABLEAU_PERSONAL_ACCESS_TOKEN_NAME }}
+          TABLEAU_PERSONAL_ACCESS_TOKEN_SECRET: ${{ secrets.TEST_TABLEAU_PERSONAL_ACCESS_TOKEN_SECRET }}
+
+  acceptance-server:
+    name: Acceptance (Tableau Server + sites)
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install dependencies
+        run: make setup
+
+      - name: Check Server secrets
+        id: secrets
+        env:
+          TABLEAU_SERVER_URL: ${{ secrets.TEST_TABLEAU_SERVER_HOST }}
+          TABLEAU_PERSONAL_ACCESS_TOKEN_SECRET: ${{ secrets.TEST_TABLEAU_SERVER_PERSONAL_ACCESS_TOKEN_SECRET }}
+        run: |
+          if [ -z "$TABLEAU_SERVER_URL" ] || [ -z "$TABLEAU_PERSONAL_ACCESS_TOKEN_SECRET" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Server acceptance secrets are not configured; skipping site/Server tests."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Acceptance tests (Server)
+        if: steps.secrets.outputs.skip != 'true'
+        run: make test-acceptance-server
+        env:
+          TF_ACC: "1"
+          TF_ACC_SERVER: "1"
+          TABLEAU_SERVER_URL: ${{ secrets.TEST_TABLEAU_SERVER_HOST }}
+          TABLEAU_SITE_NAME: ${{ secrets.TEST_TABLEAU_SERVER_SITE_NAME }}
+          TABLEAU_SERVER_VERSION: ${{ secrets.TEST_TABLEAU_SERVER_VERSION }}
+          TABLEAU_PERSONAL_ACCESS_TOKEN_NAME: ${{ secrets.TEST_TABLEAU_SERVER_PERSONAL_ACCESS_TOKEN_NAME }}
+          TABLEAU_PERSONAL_ACCESS_TOKEN_SECRET: ${{ secrets.TEST_TABLEAU_SERVER_PERSONAL_ACCESS_TOKEN_SECRET }}
